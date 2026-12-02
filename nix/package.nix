@@ -62,7 +62,7 @@
 
     sourceRoot = "source/src/MPlusKeybot.Web";
 
-    npmDepsHash = "sha256-4kg7q/Zi1GWQZQDfZdgrNccE5cVV9B01/74lGtdUMXA=";
+    npmDepsHash = "sha256-pYE8hQhW5tNwP8tTp2xla6nXVX1ap/sH0vB8LnGqiEw=";
 
     # BASE_PATH is read at build time by react-router.config.ts/vite.config.ts
     # and baked into the server manifest (basename/publicPath) and the client
