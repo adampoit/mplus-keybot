@@ -18,7 +18,7 @@ EXPOSE 8082
 USER app
 ENTRYPOINT ["dotnet", "/app/mplus-keybot.dll"]
 
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web-build
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web-build
 WORKDIR /src/src/MPlusKeybot.Web
 COPY src/MPlusKeybot.Web/package*.json ./
 RUN npm ci
@@ -27,7 +27,7 @@ COPY src/MPlusKeybot.Web/ ./
 ARG BASE_PATH=/mplus-keybot
 RUN npm run typecheck && BASE_PATH="$BASE_PATH" npm run build && npm prune --omit=dev
 
-FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS web
+FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web
 WORKDIR /app
 COPY --from=web-build /src/src/MPlusKeybot.Web/package.json ./
 COPY --from=web-build /src/src/MPlusKeybot.Web/node_modules/ ./node_modules/
