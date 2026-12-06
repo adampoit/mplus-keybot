@@ -1,5 +1,5 @@
 {
-  description = "mplus-keybot";
+  description = "mplus-keybot development shell";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -8,98 +8,29 @@
   };
 
   outputs = {
-    self,
     flake-utils,
     nix-dotnet,
     nixpkgs,
-  }: let
-    version = "0.0.0-g${self.shortRev or "dirty"}";
-  in
-    flake-utils.lib.eachDefaultSystem (
-      system: let
-        pkgs = import nixpkgs {inherit system;};
-        dotnetSdk = nix-dotnet.lib.${system}.mkDotnet {
-          globalJsonPath = ./global.json;
-          outputHashes = {
-            aarch64-darwin = "sha256-6ORSe323E5zZXPAQWL6XzKEGPW6qMD75EWePCO3YnaM=";
-            x86_64-linux = "sha256-6vLFrDppFQi755Lg3PMckOnHVb0Dms3i8KONlSax0Ak=";
-          };
+    ...
+  }:
+    flake-utils.lib.eachDefaultSystem (system: let
+      pkgs = import nixpkgs {inherit system;};
+      dotnetSdk = nix-dotnet.lib.${system}.mkDotnet {
+        globalJsonPath = ./global.json;
+        outputHashes = {
+          aarch64-darwin = "sha256-6ORSe323E5zZXPAQWL6XzKEGPW6qMD75EWePCO3YnaM=";
+          x86_64-linux = "sha256-6vLFrDppFQi755Lg3PMckOnHVb0Dms3i8KONlSax0Ak=";
         };
-        package = pkgs.callPackage ./nix/package.nix {
-          inherit dotnetSdk version;
+      };
+    in {
+      devShells.default = pkgs.mkShell {
+        packages = [dotnetSdk pkgs.nodejs_24 pkgs.alejandra pkgs.openssl];
+        env = {
+          DOTNET_CLI_TELEMETRY_OPTOUT = "1";
+          DOTNET_NOLOGO = "1";
+          PLAYWRIGHT_NODEJS_PATH = "${pkgs.nodejs_24}/bin/node";
         };
-        api = package;
-        web = package.web;
-        webE2e =
-          (pkgs.callPackage ./nix/package.nix {
-            inherit dotnetSdk version;
-            basePath = "/mplus-keybot";
-          }).web;
-        fetchDeps = package."fetch-deps";
-      in {
-        packages = {
-          default = api;
-          "mplus-keybot" = api;
-          "mplus-keybot-web" = web;
-          "mplus-keybot-web-e2e" = webE2e;
-          "fetch-deps" = fetchDeps;
-        };
-
-        apps = {
-          default = {
-            type = "app";
-            program = "${api}/bin/mplus-keybot";
-            meta.description = "Run the mplus-keybot bot";
-          };
-          "fetch-deps" = {
-            type = "app";
-            program = "${fetchDeps}";
-            meta.description = "Regenerate nix/nuget-deps.json for mplus-keybot";
-          };
-        };
-
-        checks = {
-          inherit api web;
-          default = pkgs.linkFarm "mplus-keybot-checks" [
-            {
-              name = "api";
-              path = api;
-            }
-            {
-              name = "web";
-              path = web;
-            }
-          ];
-        };
-
-        devShells.default = pkgs.mkShell {
-          packages = [
-            dotnetSdk
-            pkgs.nodejs_24
-            pkgs.alejandra
-            pkgs.openssl
-          ];
-
-          env = {
-            DOTNET_CLI_TELEMETRY_OPTOUT = "1";
-            DOTNET_NOLOGO = "1";
-          };
-        };
-
-        formatter = pkgs.writeShellApplication {
-          name = "alejandra-tree";
-          runtimeInputs = [pkgs.alejandra];
-          text = ''
-            if [ "$#" -eq 0 ]; then
-              exec alejandra .
-            else
-              exec alejandra "$@"
-            fi
-          '';
-        };
-      }
-    )
-    // {
-      nixosModules.default = import ./nix/module.nix {inherit self;};
-    };
+      };
+      formatter = pkgs.alejandra;
+    });
 }

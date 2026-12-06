@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Testing;
@@ -10,11 +12,13 @@ namespace MPlusKeybot.Tests;
 // (stub OpenIddict IdP + stub Blizzard API + announcement collector) and
 // rewires the api's environment to point at it, fixes the web port so the
 // OIDC redirect_uri is known, and isolates the SQLite database to a temp file.
-public sealed class MPlusKeybotTestApp
+public sealed class MPlusKeybotTestApp : IAsyncDisposable
 {
 	public const string WebPort = "5180";
 
-	public string DatabasePath { get; } = Path.Combine(Path.GetTempPath(), $"mplus-keybot-e2e-{Guid.NewGuid():N}.db");
+	private readonly DirectoryInfo m_state = Directory.CreateTempSubdirectory("mplus-keybot-e2e-");
+
+	public string DatabasePath => Path.Combine(m_state.FullName, "mplus-data.db");
 
 	public DistributedApplication Application { get; private set; } = null!;
 
@@ -47,6 +51,23 @@ public sealed class MPlusKeybotTestApp
 			env["Web:PublicBaseUrl"] = webPublicBaseUrl;
 		}));
 
+		// Use a fixture-local certificate without changing developer or runner trust stores.
+		using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+		var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);
+		var san = new SubjectAlternativeNameBuilder();
+		san.AddDnsName("localhost");
+		request.CertificateExtensions.Add(san.Build());
+		using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(2));
+		var certPath = Path.Combine(m_state.FullName, "web.pem");
+		var keyPath = Path.Combine(m_state.FullName, "web.key");
+		File.WriteAllText(certPath, certificate.ExportCertificatePem());
+		File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem());
+		web.Annotations.Add(new EnvironmentCallbackAnnotation(env =>
+		{
+			env["MPLUS_KEYBOT_DEV_TLS_CERT"] = certPath;
+			env["MPLUS_KEYBOT_DEV_TLS_KEY"] = keyPath;
+		}));
+
 		// Fix the web HTTPS port so the OIDC redirect_uri is stable and matches
 		// what OpenIddict will see (https://localhost:5180/mplus-keybot/...).
 		if (web.TryGetLastAnnotation<EndpointAnnotation>(out var webEndpoint))
@@ -56,5 +77,21 @@ public sealed class MPlusKeybotTestApp
 
 		Application = await builder.BuildAsync().ConfigureAwait(false);
 		await Application.StartAsync().ConfigureAwait(false);
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		try
+		{
+			if (Application is not null)
+			{
+				await Application.StopAsync().ConfigureAwait(false);
+				await Application.DisposeAsync().ConfigureAwait(false);
+			}
+		}
+		finally
+		{
+			m_state.Delete(recursive: true);
+		}
 	}
 }

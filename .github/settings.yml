@@ -37,12 +37,6 @@ rulesets:
         parameters:
           strict_required_status_checks_policy: true
           required_status_checks:
-            - context: Detect Nix dependency changes
-              integration_id: 15368
-            - context: Regenerate Nix dependency metadata
-              integration_id: 15368
-            - context: Nix build and checks
-              integration_id: 15368
             - context: .NET unit tests
               integration_id: 15368
             - context: E2E tests

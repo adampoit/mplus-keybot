@@ -6,6 +6,13 @@ using Microsoft.Extensions.Configuration;
 // path-agnostic; set AppHost:PathBase (e.g. via AppHost__PathBase env) to
 // mirror a deployment that serves the app under a sub-path.
 var builder = DistributedApplication.CreateBuilder(args);
+// Image smoke tests use this AppHost without the local dev-server resources.
+if (builder.Configuration.GetValue<bool>("AppHost:ImagesOnly"))
+{
+	builder.Build().Run();
+	return;
+}
+
 var pathBase = NormalizePathBase(builder.Configuration["AppHost:PathBase"]);
 
 var webDirectory = Path.GetFullPath("../MPlusKeybot.Web", builder.AppHostDirectory);

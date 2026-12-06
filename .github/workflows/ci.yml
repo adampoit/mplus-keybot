@@ -9,258 +9,95 @@ permissions:
   contents: read
 
 jobs:
-  nix-deps-changes:
-    name: Detect Nix dependency changes
-    if: |
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.user.login == 'renovate[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    outputs:
-      dotnet_sdk: ${{ steps.changes.outputs.dotnet_sdk }}
-      nuget: ${{ steps.changes.outputs.nuget }}
-      npm: ${{ steps.changes.outputs.npm }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Determine changed paths
-        id: changes
-        run: |
-          base="${{ github.event.pull_request.base.sha }}"
-          changed_paths="$(git diff --name-only "$base"...HEAD)"
-
-          if grep -qx 'global.json' <<< "$changed_paths"; then
-            echo "dotnet_sdk=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          if grep -qE '(Directory\.Packages\.props|\.csproj$)' <<< "$changed_paths"; then
-            echo "nuget=true" >> "$GITHUB_OUTPUT"
-          fi
-
-          if grep -q 'package-lock.json' <<< "$changed_paths"; then
-            echo "npm=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  dotnet-sdk-hashes:
-    name: Regenerate .NET SDK hash (${{ matrix.system }})
-    needs: [nix-deps-changes]
-    if: needs.nix-deps-changes.outputs.dotnet_sdk == 'true'
-    strategy:
-      matrix:
-        include:
-          - system: x86_64-linux
-            runner: ubuntu-latest
-          - system: aarch64-darwin
-            runner: macos-14
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Calculate .NET SDK hash
-        env:
-          NIX_SYSTEM: ${{ matrix.system }}
-        run: |
-          set +e
-          nix build ".#devShells.$NIX_SYSTEM.default" --no-link 2>&1 | tee /tmp/dotnet-sdk-build.log
-          build_status="${PIPESTATUS[0]}"
-          set -e
-
-          sdk_hash="$(sed -n 's/.*got:[[:space:]]*\(sha256-[^[:space:]]*\).*/\1/p' /tmp/dotnet-sdk-build.log | tail -1)"
-          if [ -z "$sdk_hash" ] && [ "$build_status" -eq 0 ]; then
-            sdk_hash="$(sed -n "s/.*$NIX_SYSTEM = \"\([^\"]*\)\";.*/\1/p" flake.nix)"
-          fi
-
-          if [ -z "$sdk_hash" ]; then
-            echo "Unable to determine the .NET SDK hash for $NIX_SYSTEM (build exited $build_status)" >&2
-            exit 1
-          fi
-
-          mkdir -p /tmp/dotnet-sdk-hash
-          printf '%s\n' "$sdk_hash" > "/tmp/dotnet-sdk-hash/$NIX_SYSTEM.hash"
-
-      - name: Upload .NET SDK hash
-        uses: actions/upload-artifact@v7
-        with:
-          name: dotnet-sdk-hash-${{ matrix.system }}
-          path: /tmp/dotnet-sdk-hash/*.hash
-
-  nix-deps:
-    name: Regenerate Nix dependency metadata
-    needs: [nix-deps-changes, dotnet-sdk-hashes]
-    if: |
-      always() &&
-      needs.nix-deps-changes.result == 'success'
-    runs-on: ubuntu-latest
-    outputs:
-      updated: ${{ steps.commit.outputs.updated || 'false' }}
-    steps:
-      - name: Verify .NET SDK hash generation
-        if: |
-          needs.nix-deps-changes.outputs.dotnet_sdk == 'true' &&
-          needs.dotnet-sdk-hashes.result != 'success'
-        run: |
-          echo ".NET SDK hash generation did not succeed" >&2
-          exit 1
-
-      - name: Generate GitHub App token
-        id: not-adam
-        uses: adampoit/not-adam@v1
-        with:
-          private-key: ${{ secrets.NOT_ADAM_APP_PRIVATE_KEY }}
-
-      - name: Checkout Renovate branch
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.ref }}
-          token: ${{ steps.not-adam.outputs.token }}
-          fetch-depth: 0
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
-
-      - name: Download .NET SDK hashes
-        if: needs.nix-deps-changes.outputs.dotnet_sdk == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          pattern: dotnet-sdk-hash-*
-          path: /tmp/dotnet-sdk-hashes
-          merge-multiple: true
-
-      - name: Update .NET SDK hashes
-        if: needs.nix-deps-changes.outputs.dotnet_sdk == 'true'
-        run: |
-          for hash_file in /tmp/dotnet-sdk-hashes/*.hash; do
-            system="$(basename "$hash_file" .hash)"
-            sdk_hash="$(cat "$hash_file")"
-            sed -i "s|$system = \"[^\"]*\"|$system = \"$sdk_hash\"|" flake.nix
-          done
-
-      - name: Regenerate NuGet dependency hashes
-        if: needs.nix-deps-changes.outputs.nuget == 'true'
-        run: nix run .#fetch-deps -- ./nix/nuget-deps.json
-
-      - name: Regenerate npm dependency hash
-        if: needs.nix-deps-changes.outputs.npm == 'true'
-        run: |
-          npm_deps_hash="$(nix run nixpkgs#prefetch-npm-deps -- ./src/MPlusKeybot.Web/package-lock.json)"
-          if [ -n "$npm_deps_hash" ]; then
-            sed -i "s|npmDepsHash = \"[^\"]*\"|npmDepsHash = \"$npm_deps_hash\"|" nix/package.nix
-          fi
-
-      - name: Commit regenerated dependency metadata
-        id: commit
-        if: |
-          needs.nix-deps-changes.outputs.dotnet_sdk == 'true' ||
-          needs.nix-deps-changes.outputs.nuget == 'true' ||
-          needs.nix-deps-changes.outputs.npm == 'true'
-        run: |
-          if git diff --quiet -- flake.nix nix/nuget-deps.json nix/package.nix; then
-            echo "Nix dependency metadata is already up to date"
-            echo "updated=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          git config user.name "renovate[bot]"
-          git config user.email "29139614+renovate[bot]@users.noreply.github.com"
-          git add flake.nix nix/nuget-deps.json nix/package.nix
-          git commit -m "Regenerate Nix dependency metadata"
-          git push
-          echo "updated=true" >> "$GITHUB_OUTPUT"
-
-  nix:
-    name: Nix build and checks
-    needs: [nix-deps]
-    if: |
-      always() &&
-      needs.nix-deps.result != 'failure' &&
-      needs.nix-deps.result != 'cancelled' &&
-      needs.nix-deps.outputs.updated != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
-
-      - name: Check formatting
-        run: nix develop --command alejandra --check .
-
-      - name: Run flake checks
-        run: nix flake check --print-build-logs
-
-      - name: Build package
-        run: nix build --print-build-logs
-
   dotnet:
     name: .NET unit tests
-    needs: [nix-deps]
-    if: |
-      always() &&
-      needs.nix-deps.result != 'failure' &&
-      needs.nix-deps.result != 'cancelled' &&
-      needs.nix-deps.outputs.updated != 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
-
-      - name: Run unit tests
-        run: nix develop --command dotnet test --configuration Release --filter "Category!=E2E"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet test --configuration Release --filter 'Category!=E2E'
 
   e2e:
     name: E2E tests
-    needs: [nix-deps]
-    if: |
-      always() &&
-      needs.nix-deps.result != 'failure' &&
-      needs.nix-deps.result != 'cancelled' &&
-      needs.nix-deps.outputs.updated != 'true'
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright
+      MPLUS_KEYBOT_TEST_IMAGE_TAG: ci
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@v23
-
-      - name: Enable Nix cache
-        uses: DeterminateSystems/magic-nix-cache-action@v15
-
-      - name: Build E2E packages
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: docker/setup-buildx-action@v4
+      - name: Build API image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: api
+          load: true
+          tags: mplus-keybot-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: web
+          load: true
+          tags: mplus-keybot-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Prepare the Aspire test resources
         run: |
-          nix build .#mplus-keybot --print-build-logs --out-link "$RUNNER_TEMP/mplus-keybot-api"
-          nix build .#mplus-keybot-web-e2e --print-build-logs --out-link "$RUNNER_TEMP/mplus-keybot-web"
-
-      - name: Build E2E test services
-        run: nix develop --command dotnet build tests/MPlusKeybot.Tests/MPlusKeybot.Tests.csproj --configuration Release
-
+          npm ci --prefix src/MPlusKeybot.Web
+          dotnet build tests/MPlusKeybot.Tests/MPlusKeybot.Tests.csproj --configuration Release
       - name: Install Playwright Chromium
         run: pwsh tests/MPlusKeybot.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      - name: Run Aspire browser and image tests
+        run: dotnet vstest tests/MPlusKeybot.Tests/bin/Release/net10.0/MPlusKeybot.Tests.dll --TestCaseFilter:Category=E2E
+      - name: Export tested images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: docker save mplus-keybot-api:ci mplus-keybot-web:ci | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: tested-images
+          path: ${{ runner.temp }}/images.tar.gz
+          compression-level: 0
+          retention-days: 1
 
-      - name: Run E2E tests
+  publish:
+    name: Publish tested images
+    needs: [dotnet, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tested-images
+          path: ${{ runner.temp }}
+      - name: Push to GHCR and record digests
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          nix develop --command node --experimental-strip-types tests/run-e2e.ts \
-            "$RUNNER_TEMP/mplus-keybot-api" \
-            "$RUNNER_TEMP/mplus-keybot-web"
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/images.tar.gz"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          refs=()
+          for component in api web; do
+            repo="ghcr.io/${GITHUB_REPOSITORY,,}-$component"
+            tag="$repo:$GITHUB_SHA"
+            docker tag "mplus-keybot-$component:ci" "$tag"
+            docker push "$tag"
+            digest_ref=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$repo@sha256:")
+            refs+=("$digest_ref")
+          done
+          printf '### Production image pair\n\n    %s\n    %s\n' "${refs[@]}" >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,5 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using Aspire.Hosting;
 using Aspire.Hosting.Testing;
 using Microsoft.Playwright;
 using MPlusKeybot.Api;
@@ -201,9 +200,12 @@ public sealed class CharacterManagementE2ETests(CharacterManagementE2ETests.Aspi
 	{
 		public PlaywrightE2EFactAttribute()
 		{
-			if (!PlaywrightBrowserSession.IsChromiumInstalled() && !AspireE2EFixture.IsExternalMode)
+			if (Environment.GetEnvironmentVariable("CI") == "true")
+				return;
+
+			if (!PlaywrightBrowserSession.IsChromiumInstalled())
 				Skip = "Install Playwright Chromium to run browser e2e tests.";
-			else if (!AspireE2EFixture.IsExternalMode && !AspireE2EFixture.HasReactRouterDependencies())
+			else if (!AspireE2EFixture.HasReactRouterDependencies())
 				Skip = "Run npm install in src/MPlusKeybot.Web to run browser e2e tests.";
 		}
 	}
@@ -234,9 +236,6 @@ public sealed class CharacterManagementE2ETests(CharacterManagementE2ETests.Aspi
 		private readonly IPlaywright m_playwright = playwright;
 	}
 
-	// Fixture supports Aspire's development topology locally and externally
-	// started Nix packages in CI. Both modes use the same test doubles
-	// and helpers for the real OIDC management-session flow.
 #pragma warning disable CA1001 // xUnit owns async fixture disposal through IAsyncLifetime.
 	public sealed class AspireE2EFixture : IAsyncLifetime
 	{
@@ -244,57 +243,24 @@ public sealed class CharacterManagementE2ETests(CharacterManagementE2ETests.Aspi
 		public HttpClient Client { get; private set; } = null!;
 
 		private MPlusKeybotTestApp? m_app;
-		private DistributedApplication? m_aspire;
 		private HttpClient? m_testServicesClient;
 		private string? m_databasePath;
-
-		public static bool IsExternalMode =>
-			string.Equals(Environment.GetEnvironmentVariable("MPLUS_KEYBOT_E2E_MODE"), "external", StringComparison.OrdinalIgnoreCase);
 
 		public static bool HasReactRouterDependencies() =>
 			File.Exists(Path.Combine(FindRepositoryRoot(), "src", "MPlusKeybot.Web", "node_modules", ".bin", "react-router"));
 
-		private static string RequiredEnvironment(string name) =>
-			Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
-				? value
-				: throw new InvalidOperationException($"{name} must be set for E2E tests.");
-
-		private static string NormalizeBaseUrl(string value) => value.EndsWith('/') ? value : $"{value}/";
-
 		public async Task InitializeAsync()
 		{
-			if (!PlaywrightBrowserSession.IsChromiumInstalled())
-			{
-				if (IsExternalMode)
-					throw new InvalidOperationException("E2E tests require Playwright Chromium.");
+			if (!PlaywrightBrowserSession.IsChromiumInstalled() || !HasReactRouterDependencies())
+				throw new InvalidOperationException("E2E tests require Playwright Chromium and the web npm dependencies.");
 
-				return;
-			}
+			m_app = new MPlusKeybotTestApp();
+			await m_app.StartAsync().ConfigureAwait(false);
+			m_databasePath = m_app.DatabasePath;
+			BaseUrl = $"https://localhost:{MPlusKeybotTestApp.WebPort}/mplus-keybot/";
+			m_testServicesClient = m_app.Application.CreateHttpClient("test-services", "test-services-http");
 
-			if (IsExternalMode)
-			{
-				BaseUrl = NormalizeBaseUrl(RequiredEnvironment("MPLUS_KEYBOT_E2E_BASE_URL"));
-				m_databasePath = RequiredEnvironment("MPLUS_KEYBOT_E2E_DATABASE_PATH");
-				m_testServicesClient = new HttpClient
-				{
-					BaseAddress = new Uri(NormalizeBaseUrl(RequiredEnvironment("MPLUS_KEYBOT_E2E_TEST_SERVICES_URL"))),
-				};
-			}
-			else
-			{
-				if (!HasReactRouterDependencies())
-					return;
-
-				m_app = new MPlusKeybotTestApp();
-				await m_app.StartAsync().ConfigureAwait(false);
-				m_aspire = m_app.Application;
-				m_databasePath = m_app.DatabasePath;
-				BaseUrl = $"https://localhost:{MPlusKeybotTestApp.WebPort}/mplus-keybot/";
-				m_testServicesClient = m_aspire.CreateHttpClient("test-services", "test-services-http");
-			}
-
-			// The web endpoint is HTTPS with Aspire's self-signed dev cert or the
-			// E2E proxy's self-signed certificate.
+			// Aspire serves the web endpoint with a self-signed dev certificate.
 			Client = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true })
 			{
 				BaseAddress = new Uri(BaseUrl),
@@ -307,11 +273,8 @@ public sealed class CharacterManagementE2ETests(CharacterManagementE2ETests.Aspi
 		{
 			m_testServicesClient?.Dispose();
 			Client?.Dispose();
-			if (m_aspire is not null)
-				await m_aspire.StopAsync().ConfigureAwait(false);
-			m_aspire?.Dispose();
-			if (!IsExternalMode && m_databasePath is not null && File.Exists(m_databasePath))
-				File.Delete(m_databasePath);
+			if (m_app is not null)
+				await m_app.DisposeAsync().ConfigureAwait(false);
 		}
 
 		// Seeds the stub Blizzard API with the verified characters and writes

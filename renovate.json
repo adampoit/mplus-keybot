@@ -6,7 +6,7 @@
   "dependencyDashboard": true,
   "labels": ["automation"],
   "schedule": ["* 0-6 * * 2"],
-  "enabledManagers": ["github-actions", "nuget", "npm", "nix"],
+  "enabledManagers": ["github-actions", "nuget", "npm", "dockerfile", "nix"],
   "packageRules": [
     {
       "description": "Group all non-major updates",

@@ -108,6 +108,10 @@ The Aspire AppHost pins the local web endpoint to `https://localhost:5173/mplus-
 
 ## Local web development
 
+Run `nix develop` (or `direnv allow`) to get the SDK from `global.json` via
+`nix-dotnet`, along with Node and OpenSSL. This shell is for development only;
+production builds and deployment use containers.
+
 The local topology is Aspire-orchestrated:
 
 ```text
@@ -144,58 +148,20 @@ The Playwright character-management e2e tests run when Chromium and the local fr
 ```bash
 dotnet build tests/MPlusKeybot.Tests/MPlusKeybot.Tests.csproj
 pwsh tests/MPlusKeybot.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
-npm install --prefix src/MPlusKeybot.Web
+npm ci --prefix src/MPlusKeybot.Web
 dotnet test --filter CharacterManagementE2ETests
 ```
 
-CI runs the same E2E scenarios against the Nix-built API and web packages with
-`tests/run-e2e.ts`, rather than the Aspire development server.
+Aspire starts the browser-test stack, including the fake Battle.net service and
+an API with a temporary SQLite database. CI also uses Aspire to launch the exact
+API and web images it will publish and smoke-tests rendering and API proxying.
 
-## Deployment
+## Containers
 
-### Nix/NixOS (Recommended)
+For a local Compose deployment, create a git-ignored `.env` with the following
+values and protect it with `chmod 600 .env`:
 
-The repository includes a Nix flake for reproducible builds and deployment:
-
-```bash
-# Enter development shell
-nix develop
-
-# Build the bot
-nix build
-
-# Run directly
-nix run
-```
-
-#### NixOS Module
-
-For production deployments on NixOS, use the provided module:
-
-```nix
-{
-  inputs.mplus-keybot.url = "github:adampoit/mplus-keybot";
-
-  outputs = { nixpkgs, mplus-keybot, ... }: {
-    nixosConfigurations.mplus-bot = nixpkgs.lib.nixosSystem {
-      system = "x86_64-linux";
-      modules = [
-        mplus-keybot.nixosModules.default
-        {
-          services.mplus-keybot = {
-            enable = true;
-            environmentFile = "/run/secrets/mplus-keybot.env";
-          };
-        }
-      ];
-    };
-  };
-}
-```
-
-Create `/run/secrets/mplus-keybot.env` with:
-
-```text
+```dotenv
 Discord__Token=your-bot-token-here
 Discord__Channel=mythic-plus
 Web__PublicBaseUrl=https://example.com/mplus-keybot
@@ -205,26 +171,28 @@ Blizzard__ClientSecret=battle-net-client-secret
 Blizzard__Region=us
 ```
 
-After updating NuGet dependencies, regenerate the lock file:
+Run `docker compose up -d --build`. The web frontend listens on `127.0.0.1:8083`
+on the host and proxies to the API over the Compose network. Point an HTTPS
+reverse proxy at the frontend without stripping `/mplus-keybot` and register
+`https://example.com/mplus-keybot/api/auth/blizzard/callback` with Battle.net.
+The SQLite database and ASP.NET key ring live on the named `data` volume; back up
+that volume and do not delete it when upgrading.
 
-```bash
-nix run .#fetch-deps -- ./nix/nuget-deps.json
-```
+The `Dockerfile` has `api` and `web` targets. The web image is built for
+`/mplus-keybot`; a different host path requires rebuilding it with
+`--build-arg BASE_PATH=/your-prefix` and matching the API configuration.
 
-### Standalone Binary (Linux)
+### Production releases
 
-You can also build a self-contained binary:
-
-```bash
-dotnet publish -c Release -r linux-x64 \
-  --self-contained=true \
-  -p:PublishSingleFile=true \
-  -p:GenerateRuntimeConfigurationFiles=true \
-  -o ./artifacts
-
-# Run on target server
-./artifacts/mplus-keybot
-```
+After unit tests, browser E2E, and image smoke tests pass on `master`, CI publishes the **same
+images it tested** to `ghcr.io/adampoit/mplus-keybot-api` and
+`ghcr.io/adampoit/mplus-keybot-web`, tagged with the commit SHA. Use the two digest
+references in the `Publish tested images` summary together. Inject secrets only
+at runtime, persist `/data` on the API container, and expose only the web frontend
+through your HTTPS proxy. Production should promote and roll back by digest,
+not repull a mutable tag. `personal-infra`'s **Deploy apps** workflow handles
+updates and rollbacks for `sfo-app-01`. An image rollback does not revert SQLite
+migrations.
 
 ## License
 

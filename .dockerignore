@@ -1,0 +1,21 @@
+# Allowlist build inputs; do not send the checkout's credentials or local data.
+**
+!global.json
+!Directory.Build.props
+!Directory.Packages.props
+!nuget.config
+!tsconfig.json
+!src/MPlusKeybot.Api/
+!src/MPlusKeybot.Api/**
+!src/MPlusKeybot.Web/
+!src/MPlusKeybot.Web/**
+**/bin
+**/obj
+**/node_modules
+**/build
+**/.react-router
+**/.npmrc
+**/.env*
+**/appsettings*.json
+**/*.db*
+**/*.sqlite*
