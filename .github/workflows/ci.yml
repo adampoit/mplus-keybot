@@ -34,24 +34,14 @@ jobs:
         with:
           node-version: '26'
       - uses: docker/setup-buildx-action@v4
-      - name: Build API image
+      - name: Build production image
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: api
           load: true
-          tags: mplus-keybot-api:ci
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
-      - name: Build web image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: web
-          load: true
-          tags: mplus-keybot-web:ci
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
+          tags: mplus-keybot:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: Prepare the Aspire test resources
         run: |
           npm ci --prefix src/MPlusKeybot.Web
@@ -60,44 +50,50 @@ jobs:
         run: pwsh tests/MPlusKeybot.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
       - name: Run Aspire browser and image tests
         run: dotnet vstest tests/MPlusKeybot.Tests/bin/Release/net10.0/MPlusKeybot.Tests.dll --TestCaseFilter:Category=E2E
-      - name: Export tested images
+      - name: Export tested image
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        run: docker save mplus-keybot-api:ci mplus-keybot-web:ci | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
+        run: docker save mplus-keybot:ci | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         with:
-          name: tested-images
-          path: ${{ runner.temp }}/images.tar.gz
+          name: tested-image
+          path: ${{ runner.temp }}/image.tar.gz
           compression-level: 0
           retention-days: 1
 
   publish:
-    name: Publish tested images
+    name: Publish tested image
     needs: [dotnet, e2e]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    concurrency:
+      group: stable-image-publication
+      cancel-in-progress: false
     permissions:
+      contents: read
       packages: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: tested-images
+          name: tested-image
           path: ${{ runner.temp }}
-      - name: Push to GHCR and record digests
+      - name: Publish the exact image that passed CI
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          docker load -i "$RUNNER_TEMP/images.tar.gz"
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker load -i "$RUNNER_TEMP/image.tar.gz"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          refs=()
-          for component in api web; do
-            repo="ghcr.io/${GITHUB_REPOSITORY,,}-$component"
-            tag="$repo:$GITHUB_SHA"
-            docker tag "mplus-keybot-$component:ci" "$tag"
-            docker push "$tag"
-            digest_ref=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$repo@sha256:")
-            refs+=("$digest_ref")
-          done
-          printf '### Production image pair\n\n    %s\n    %s\n' "${refs[@]}" >> "$GITHUB_STEP_SUMMARY"
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$repo:$GITHUB_SHA"
+          docker tag mplus-keybot:ci "$tag"
+          docker push "$tag"
+          ref=$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "$repo@sha256:")
+          printf '### Tested image\n\n    %s\n' "$ref" >> "$GITHUB_STEP_SUMMARY"
+
+          # A slow build must never move stable back after a newer push.
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha) == "$GITHUB_SHA" ]]; then
+            docker buildx imagetools create --prefer-index=false --tag "$repo:stable" "$ref"
+            [[ $(docker buildx imagetools inspect "$repo:stable" --format '{{.Manifest.Digest}}') == "${ref#*@}" ]]
+          fi
