@@ -5,6 +5,8 @@
 !Directory.Packages.props
 !nuget.config
 !tsconfig.json
+!docker/
+!docker/supervisord.conf
 !src/MPlusKeybot.Api/
 !src/MPlusKeybot.Api/**
 !src/MPlusKeybot.Web/

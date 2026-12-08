@@ -1,22 +1,11 @@
 services:
-  api:
-    build:
-      context: .
-      target: api
+  mplus-keybot:
+    build: .
     env_file: .env
-    volumes:
-      - data:/data
-    restart: unless-stopped
-  web:
-    build:
-      context: .
-      target: web
-    environment:
-      API_BASE_URL: http://api:8082
     ports:
       - 127.0.0.1:8083:8083
-    depends_on:
-      - api
+    volumes:
+      - data:/data
     restart: unless-stopped
 volumes:
   data:

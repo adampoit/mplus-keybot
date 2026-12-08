@@ -19,7 +19,7 @@ A Discord bot that tracks Mythic+ dungeon runs for your World of Warcraft guild 
 - **Slash command registration** (`/follow`) for Battle.net-verified character management
 - **Automatic polling** of Raider.IO every 5 minutes for runs
 - **SQLite storage** for followed characters and run history—no external database needed
-- **React Router SSR management UI** orchestrated by .NET Aspire, backed by ASP.NET Core JSON API endpoints
+- **React Router SSR management UI** backed by the ASP.NET Core API, with Aspire for local development
 - **Lightweight**—runs anywhere .NET runs
 
 ## Quick Start
@@ -115,9 +115,9 @@ production builds and deployment use containers.
 The local topology is Aspire-orchestrated:
 
 ```text
-Browser -> React Router SSR Node app in src/MPlusKeybot.Web
-  /api/** -> thin frontend proxy -> ASP.NET Core API in src/MPlusKeybot.Api
-  /**     -> React Router SSR routes
+Browser -> React Router SSR in src/MPlusKeybot.Web
+  /api/** -> ASP.NET Core API in src/MPlusKeybot.Api
+  /**     -> server-rendered React routes
 ```
 
 Install frontend dependencies once:
@@ -135,7 +135,7 @@ dotnet build
 dotnet run --project src/MPlusKeybot.AppHost
 ```
 
-Browser-side React fetches use same-origin `/api/...` URLs, handled by a generic React Router proxy route. Server-side React Router loaders and the proxy use the `API_BASE_URL` runtime environment variable injected by Aspire.
+Browser requests use same-origin API URLs. The React Router server proxies them to `API_BASE_URL`, which Aspire sets in development and the single container sets to loopback in production.
 
 ## Testing
 
@@ -153,13 +153,13 @@ dotnet test --filter CharacterManagementE2ETests
 ```
 
 Aspire starts the browser-test stack, including the fake Battle.net service and
-an API with a temporary SQLite database. CI also uses Aspire to launch the exact
-API and web images it will publish and smoke-tests rendering and API proxying.
+an API with a temporary SQLite database. CI also launches the exact single image
+it will publish and checks server-rendered HTML, the API through the frontend, and direct navigation to the character picker.
 
-## Containers
+## Self-host with Docker
 
-For a local Compose deployment, create a git-ignored `.env` with the following
-values and protect it with `chmod 600 .env`:
+Create a `.env` file with your own credentials and public HTTPS URL. Keep it out
+of version control and protect it with `chmod 600 .env`:
 
 ```dotenv
 Discord__Token=your-bot-token-here
@@ -171,28 +171,31 @@ Blizzard__ClientSecret=battle-net-client-secret
 Blizzard__Region=us
 ```
 
-Run `docker compose up -d --build`. The web frontend listens on `127.0.0.1:8083`
-on the host and proxies to the API over the Compose network. Point an HTTPS
-reverse proxy at the frontend without stripping `/mplus-keybot` and register
-`https://example.com/mplus-keybot/api/auth/blizzard/callback` with Battle.net.
-The SQLite database and ASP.NET key ring live on the named `data` volume; back up
-that volume and do not delete it when upgrading.
+Run the published image:
 
-The `Dockerfile` has `api` and `web` targets. The web image is built for
-`/mplus-keybot`; a different host path requires rebuilding it with
-`--build-arg BASE_PATH=/your-prefix` and matching the API configuration.
+```bash
+docker run -d --name mplus-keybot --restart unless-stopped \
+  --env-file .env \
+  --mount source=mplus-keybot-data,target=/data \
+  --publish 127.0.0.1:8083:8083 \
+  ghcr.io/adampoit/mplus-keybot:stable
+```
 
-### Production releases
+Point your HTTPS reverse proxy at `127.0.0.1:8083` without stripping
+`/mplus-keybot`. Register your own public URL plus `/api/auth/blizzard/callback`
+with Battle.net (for example, `https://example.com/mplus-keybot/api/auth/blizzard/callback`).
+The Node SSR server handles public requests and proxies API calls to ASP.NET Core
+inside the container. The SQLite database and ASP.NET key ring live under `/data`.
+Back up that volume and reuse it when upgrading. Rolling back the image does not
+undo SQLite migrations.
 
-After unit tests, browser E2E, and image smoke tests pass on `master`, CI publishes the **same
-images it tested** to `ghcr.io/adampoit/mplus-keybot-api` and
-`ghcr.io/adampoit/mplus-keybot-web`, tagged with the commit SHA. Use the two digest
-references in the `Publish tested images` summary together. Inject secrets only
-at runtime, persist `/data` on the API container, and expose only the web frontend
-through your HTTPS proxy. Production should promote and roll back by digest,
-not repull a mutable tag. `personal-infra`'s **Deploy apps** workflow handles
-updates and rollbacks for `sfo-app-01`. An image rollback does not revert SQLite
-migrations.
+CI publishes the tested image under its commit SHA and advances `:stable` after a
+successful build. Use a digest instead of `:stable` if you want to pin a release.
+
+To build from a checkout instead, run `docker compose up -d --build` from the
+repository root. The default image serves `/mplus-keybot`. For a different path,
+build with `--build-arg BASE_PATH=/your-prefix` and match `Web__PathBase` and the
+path in `Web__PublicBaseUrl`.
 
 ## License
 
