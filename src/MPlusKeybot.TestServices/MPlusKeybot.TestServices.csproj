@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="OpenIddict.Server.AspNetCore" />
   </ItemGroup>
 
