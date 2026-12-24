@@ -7,7 +7,7 @@ RUN dotnet restore src/MPlusKeybot.Api/MPlusKeybot.Api.csproj
 COPY src/MPlusKeybot.Api/ src/MPlusKeybot.Api/
 RUN dotnet publish src/MPlusKeybot.Api/MPlusKeybot.Api.csproj -c Release --no-restore -o /publish
 
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS web-build
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS web-build
 WORKDIR /src/src/MPlusKeybot.Web
 COPY src/MPlusKeybot.Web/package*.json ./
 RUN npm ci
