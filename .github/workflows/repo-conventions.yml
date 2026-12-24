@@ -27,6 +27,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           token: ${{ steps.not-adam.outputs.token }}
 
       - name: Setup .NET
