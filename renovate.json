@@ -3,7 +3,9 @@
   "extends": ["config:recommended", ":enableVulnerabilityAlerts"],
   "minimumReleaseAge": "5 days",
   "internalChecksFilter": "strict",
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "labels": ["automation"],
   "schedule": ["* 0-6 * * 2"],
   "enabledManagers": ["github-actions", "nuget", "npm", "dockerfile", "nix"],
