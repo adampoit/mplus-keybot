@@ -40,7 +40,7 @@ The bot will create `mplus-data.db` in the working directory.
 
 ## Requirements
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
 - Node.js/npm for building the React web UI
 - Discord bot token (create one at [Discord Developer Portal](https://discord.com/developers/applications))
 - Discord channel where the bot can post messages
@@ -147,7 +147,7 @@ The Playwright character-management e2e tests run when Chromium and the local fr
 
 ```bash
 dotnet build tests/MPlusKeybot.Tests/MPlusKeybot.Tests.csproj
-pwsh tests/MPlusKeybot.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
+pwsh tests/MPlusKeybot.Tests/bin/Debug/net11.0/playwright.ps1 install chromium
 npm ci --prefix src/MPlusKeybot.Web
 dotnet test --filter CharacterManagementE2ETests
 ```

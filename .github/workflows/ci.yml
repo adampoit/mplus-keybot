@@ -47,9 +47,9 @@ jobs:
           npm ci --prefix src/MPlusKeybot.Web
           dotnet build tests/MPlusKeybot.Tests/MPlusKeybot.Tests.csproj --configuration Release
       - name: Install Playwright Chromium
-        run: pwsh tests/MPlusKeybot.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+        run: pwsh tests/MPlusKeybot.Tests/bin/Release/net11.0/playwright.ps1 install --with-deps chromium
       - name: Run Aspire browser and image tests
-        run: dotnet vstest tests/MPlusKeybot.Tests/bin/Release/net10.0/MPlusKeybot.Tests.dll --TestCaseFilter:Category=E2E
+        run: dotnet vstest tests/MPlusKeybot.Tests/bin/Release/net11.0/MPlusKeybot.Tests.dll --TestCaseFilter:Category=E2E
       - name: Export tested image
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         run: docker save mplus-keybot:ci | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
